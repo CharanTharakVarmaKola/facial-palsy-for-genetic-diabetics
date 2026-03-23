@@ -1,0 +1,30 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: facial-palsy-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME}
+      - KAGGLE_KEY=${KAGGLE_KEY}
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - MODEL_CHECKPOINT_PATH=${MODEL_CHECKPOINT_PATH}
+    volumes:
+      - ./backend/data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: facial-palsy-frontend
+    ports:
+      - "80:80"
+    environment:
+      - VITE_WEBSOCKET_URL=${VITE_WEBSOCKET_URL}
+    depends_on:
+      - backend
