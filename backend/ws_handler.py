@@ -20,8 +20,13 @@ if supabase_url and supabase_key:
 else:
     supabase = None
 
-# Socket.IO CORS from env
-_sio_cors = os.getenv("SOCKETIO_CORS", "http://localhost:3000,http://localhost:5173").split(",")
+# Socket.IO CORS - allow all in dev, or specific origins from env
+_sio_cors_env = os.getenv("SOCKETIO_CORS", "")
+if _sio_cors_env:
+    _sio_cors = _sio_cors_env.split(",")
+else:
+    # Allow all common development origins
+    _sio_cors = ["http://localhost:3000", "http://localhost:5173", "http://127.0.0.1:5173", "*"]
 
 sio = socketio.AsyncServer(async_mode='asgi', cors_allowed_origins=_sio_cors)
 sio_app = socketio.ASGIApp(sio)
