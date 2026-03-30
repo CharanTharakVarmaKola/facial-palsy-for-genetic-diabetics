@@ -33,14 +33,13 @@ dist/
 .npm
 *.log
 
-# Large files (optional, but good practice)
+# Large model files (keep these, but track data with Git LFS)
 *.pt
 *.pth
-*.h5
 *.weights
 *.pkl
 backend/best_checkpoint.pt
-backend/data/
+# Note: backend/data/training_store.h5 is tracked via Git LFS
 frontend/node_modules/
 .venv/
 
