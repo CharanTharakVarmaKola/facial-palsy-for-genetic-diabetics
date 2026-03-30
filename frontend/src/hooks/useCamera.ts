@@ -1,16 +1,17 @@
 import { useRef, useEffect, useState } from 'react';
 
-export const useCamera = (onFrame: (canvas: HTMLCanvasElement) => void) => {
+export const useCamera = (onFrame: (canvas: HTMLCanvasElement) => void, framePending: boolean) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isCameraReady, setIsCameraReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const droppedFramesRef = useRef(0);
 
   useEffect(() => {
     let stream: MediaStream | null = null;
     let animationFrameId: number;
     let lastTime = 0;
-    const fpsInterval = 1000 / 15; // 15 FPS
+    const fpsInterval = 1000 / 15; // 15 FPS target
 
     const startCamera = async () => {
       try {
@@ -38,12 +39,17 @@ export const useCamera = (onFrame: (canvas: HTMLCanvasElement) => void) => {
       if (elapsed > fpsInterval) {
         lastTime = time - (elapsed % fpsInterval);
 
-        if (videoRef.current && canvasRef.current && isCameraReady) {
+        // Frame drop mechanism: skip if previous frame still pending
+        if (framePending) {
+          droppedFramesRef.current++;
+          if (droppedFramesRef.current % 30 === 0) {
+            console.warn(`[FRAME DROP] ${droppedFramesRef.current} frames dropped due to slow inference`);
+          }
+        } else if (videoRef.current && canvasRef.current && isCameraReady) {
           const video = videoRef.current;
           const canvas = canvasRef.current;
           
           if (video.videoWidth > 0 && video.videoHeight > 0) {
-            // Match canvas dimensions to video
             if (canvas.width !== video.videoWidth) {
               canvas.width = video.videoWidth;
               canvas.height = video.videoHeight;
@@ -51,12 +57,9 @@ export const useCamera = (onFrame: (canvas: HTMLCanvasElement) => void) => {
 
             const ctx = canvas.getContext('2d', { willReadFrequently: true });
             if (ctx) {
-                // We don't draw the video on extraction canvas here because we extract frame separately or draw it.
-                // Wait, we need an extraction canvas to get the frame and a display canvas for overlay.
-                // We'll use an offscreen canvas for extraction to keep overlay canvas clear.
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
             }
-            // Trigger callback
-            onFrame(canvas); 
+            onFrame(canvas);
           }
         }
       }
@@ -72,7 +75,7 @@ export const useCamera = (onFrame: (canvas: HTMLCanvasElement) => void) => {
       }
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isCameraReady, onFrame]);
+  }, [isCameraReady, onFrame, framePending]);
 
   return { videoRef, canvasRef, isCameraReady, error };
 };

@@ -3,22 +3,35 @@ import torch
 import torch.nn as nn
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
+from torch.cuda.amp import autocast, GradScaler
 import onnxruntime as ort
 import numpy as np
 
 from model import FacialPalsyModel
 from dataset import get_dataloader
 
+# RTX 2050 Optimized Settings (4GB VRAM)
+BATCH_SIZE = 8  # Reduced from 32 for 4GB VRAM
+GRADIENT_ACCUMULATION_STEPS = 4  # Effective batch size = 8 * 4 = 32
+NUM_WORKERS = 0  # Windows compatible
+USE_AMP = True  # Mixed precision for memory efficiency
+
 def train():
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     model = FacialPalsyModel().to(device)
     
-    loader = get_dataloader(batch_size=32, is_train=True)
+    print(f"Training on: {device}")
+    print(f"Batch size: {BATCH_SIZE}, Gradient accumulation: {GRADIENT_ACCUMULATION_STEPS}")
+    print(f"Effective batch size: {BATCH_SIZE * GRADIENT_ACCUMULATION_STEPS}")
+    print(f"Mixed precision (AMP): {USE_AMP}")
+    
+    loader = get_dataloader(batch_size=BATCH_SIZE, is_train=True)
     if not loader or len(loader.dataset) == 0:
         print("Data store empty or missing. Cannot train.")
         return
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
+    scaler = GradScaler() if USE_AMP else None
     
     best_val_loss = float('inf')
     
@@ -37,24 +50,44 @@ def train():
         model.train()
         train_loss_sum = 0.0
         total_train = 0
+        optimizer.zero_grad()
         
-        for imgs, lmks, labels in loader:
+        for batch_idx, (imgs, lmks, labels) in enumerate(loader):
             imgs, lmks, labels = imgs.to(device), lmks.to(device), labels.to(device)
-            optimizer.zero_grad()
             
-            logits = model(imgs, lmks)
-            loss = criterion(logits, labels)
+            # Mixed precision forward
+            if USE_AMP:
+                with autocast():
+                    logits = model(imgs, lmks)
+                    loss = criterion(logits, labels) / GRADIENT_ACCUMULATION_STEPS
+            else:
+                logits = model(imgs, lmks)
+                loss = criterion(logits, labels) / GRADIENT_ACCUMULATION_STEPS
             
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            optimizer.step()
+            # Backward with gradient accumulation
+            if USE_AMP:
+                scaler.scale(loss).backward()
+            else:
+                loss.backward()
             
-            train_loss_sum += loss.item() * len(labels)
+            # Update weights after accumulating gradients
+            if (batch_idx + 1) % GRADIENT_ACCUMULATION_STEPS == 0:
+                if USE_AMP:
+                    scaler.unscale_(optimizer)
+                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                    optimizer.step()
+                optimizer.zero_grad()
+                scheduler.step()
+            
+            train_loss_sum += loss.item() * len(labels) * GRADIENT_ACCUMULATION_STEPS
             total_train += len(labels)
-            
-        scheduler.step()
         train_loss = train_loss_sum / max(1, total_train)
         
+        # Validation (no AMP needed, small batch)
         model.eval()
         val_loss_sum = 0.0
         correct = 0

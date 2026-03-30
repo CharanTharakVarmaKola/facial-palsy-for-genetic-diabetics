@@ -1,6 +1,6 @@
 import React from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { AnalysisResponse } from '../types/analysis';
+import type { AnalysisResponse } from '../types/analysis';
 import { Activity, AlertTriangle, Eye, ArrowUpDown, AlignLeft } from 'lucide-react';
 
 interface DashboardProps {
@@ -42,6 +42,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ latestResult, history, isR
 
   return (
     <div className="dashboard-container">
+      {/* Inference Mode Badge */}
+      {latestResult?.inference_mode && (
+        <div className={`inference-mode-badge ${latestResult.inference_mode}`}>
+          {latestResult.inference_mode === 'neural' ? 'NEURAL ENGINE' : 'SYMMETRY ENGINE'}
+        </div>
+      )}
+
       {low_quality_detection && (
         <div className="alert-banner">
           <AlertTriangle size={18} />

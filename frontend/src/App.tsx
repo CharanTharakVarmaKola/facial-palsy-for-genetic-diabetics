@@ -1,10 +1,9 @@
-import React from 'react';
 import { CameraFeed } from './components/CameraFeed';
 import { Dashboard } from './components/Dashboard';
 import { useWebSocket } from './hooks/useWebSocket';
 
 function App() {
-  const { isConnected, latestResult, sendFrame, history, isRecording, startRecording, stopRecording } = useWebSocket();
+  const { isConnected, latestResult, sendFrame, history, isRecording, startRecording, stopRecording, framePending } = useWebSocket();
 
   return (
     <div className="app-container">
@@ -19,7 +18,7 @@ function App() {
       <main className="main-content">
         <section className="camera-section">
           <div className="card glass">
-            <CameraFeed onFrameExtracted={sendFrame} latestResult={latestResult} />
+            <CameraFeed onFrameExtracted={sendFrame} latestResult={latestResult} framePending={framePending} />
           </div>
         </section>
 

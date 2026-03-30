@@ -6,11 +6,66 @@ import h5py
 import mediapipe as mp
 import logging
 
+# Robust MediaPipe FaceMesh initialization (same pattern as ws_handler.py)
+_face_mesh = None
+
+try:
+    # Try Tasks API first (mediapipe >= 0.10)
+    from mediapipe.tasks import python as mp_python
+    from mediapipe.tasks.python import vision as mp_vision
+    
+    _MODEL_ASSET = os.path.join(os.path.dirname(__file__), "face_landmarker.task")
+    
+    if os.path.exists(_MODEL_ASSET):
+        base_options = mp_python.BaseOptions(model_asset_path=_MODEL_ASSET)
+        options = mp_vision.FaceLandmarkerOptions(
+            base_options=base_options,
+            num_faces=1,
+            min_face_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
+        )
+        _face_landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+        _mp_mode = "tasks"
+        
+        def detect_landmarks(frame_rgb):
+            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
+            result = _face_landmarker.detect(mp_image)
+            if not result.face_landmarks:
+                return None
+            lmks = result.face_landmarks[0][:468]
+            return np.array([[lmk.x, lmk.y, lmk.z] for lmk in lmks], dtype=np.float32)
+    else:
+        raise FileNotFoundError("face_landmarker.task not found")
+        
+except Exception as e:
+    # Fallback: legacy solutions API
+    try:
+        _mp_face_mesh = mp.solutions.face_mesh
+        _face_mesh = _mp_face_mesh.FaceMesh(
+            static_image_mode=True,
+            max_num_faces=1,
+            refine_landmarks=False,
+            min_detection_confidence=0.5
+        )
+        _mp_mode = "legacy"
+        
+        def detect_landmarks(frame_rgb):
+            if _face_mesh is None:
+                return None
+            results = _face_mesh.process(frame_rgb)
+            if not results.multi_face_landmarks:
+                return None
+            lmks = results.multi_face_landmarks[0].landmark[:468]
+            return np.array([[lmk.x, lmk.y, lmk.z] for lmk in lmks], dtype=np.float32)
+            
+    except Exception as e2:
+        raise RuntimeError(f"MediaPipe FaceMesh initialization failed: {e}, {e2}")
+
 try:
     from landmark_analysis import compute_symmetry
-except ImportError:
-    def compute_symmetry(landmarks_array):
-        return {"symmetry_vector": list(np.random.normal(0, 0.1, 17))}
+except ImportError as e:
+    raise ImportError("Failed to import compute_symmetry from landmark_analysis. "
+                      "Ensure landmark_analysis.py exists and has no errors.") from e
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
@@ -18,14 +73,11 @@ def preprocess():
     data_dir = "data"
     output_path = os.path.join(data_dir, "training_store.h5")
     
+    # Check detect_landmarks is available
     try:
-        if hasattr(mp, 'solutions') and hasattr(mp.solutions, 'face_mesh'):
-            mp_face_mesh = mp.solutions.face_mesh
-            face_mesh = mp_face_mesh.FaceMesh(static_image_mode=True, max_num_faces=1, refine_landmarks=False, min_detection_confidence=0.5)
-        else:
-            face_mesh = None
-    except Exception:
-        face_mesh = None
+        test = detect_landmarks
+    except NameError:
+        raise RuntimeError("detect_landmarks not available. MediaPipe initialization failed.")
 
     records = []
     
@@ -54,23 +106,14 @@ def preprocess():
                     })
                     
     if not records:
-        logging.warning("No images found in data/palsy/grade_* or data/normal_fer*. Have you completed the manual sorting? Generating mock structure for demonstration.")
-        # We'll just generate a mock store if everything is fully empty so pipeline doesn't crash downstream during dev testing
-        # but in production, this should just return/exit.
-        with h5py.File(output_path, 'w') as f:
-            grp = f.create_group("records")
-            # Create a single mock record
-            img_bgr = np.zeros((224, 224, 3), dtype=np.uint8)
-            lmk = np.zeros(1404, dtype=np.float32)
-            sym = np.zeros(17, dtype=np.float32)
-            ds_grp = grp.create_group("0")
-            ds_grp.create_dataset("image_path", data="mock.jpg")
-            ds_grp.create_dataset("image", data=img_bgr)
-            ds_grp.create_dataset("landmarks", data=lmk)
-            ds_grp.create_dataset("symmetry_vector", data=sym)
-            ds_grp.create_dataset("label", data=0)
-            ds_grp.create_dataset("grade", data=0)
-        return
+        logging.error("CRITICAL: No images found in data/palsy/grade_* or data/normal_fer*. "
+                      "Run download_data.py and complete manual sorting first.")
+        raise FileNotFoundError(
+            f"Training data not found. Expected directories:\n"
+            f"  - data/palsy/grade_1 through data/palsy/grade_6\n"
+            f"  - data/normal_fer/ or data/normal_fer2013/\n"
+            f"Run: python download_data.py"
+        )
 
     valid_count = 0
     with h5py.File(output_path, 'w') as f:
@@ -82,18 +125,21 @@ def preprocess():
             if img_bgr is None:
                 continue
             
+            # Check if image is small and needs upscaling
+            h, w = img_bgr.shape[:2]
+            if h < 100 or w < 100:
+                # Upscale small images (e.g., 48x48 -> 192x192)
+                scale = max(4, int(200 / min(h, w)))  # At least 4x or enough to reach ~200px
+                img_bgr = cv2.resize(img_bgr, (w * scale, h * scale), interpolation=cv2.INTER_CUBIC)
+                logging.debug(f"Upscaled {img_path} from {w}x{h} to {w*scale}x{h*scale}")
+            
             img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
             
             try:
-                if face_mesh is not None:
-                    results = face_mesh.process(img_rgb)
-                    if not results.multi_face_landmarks:
-                        logging.info(f"Skipping {img_path}: no face detected.")
-                        continue
-                    landmarks_list = results.multi_face_landmarks[0].landmark
-                    landmarks_array = np.array([[l.x, l.y, l.z] for l in landmarks_list[:468]], dtype=np.float32)
-                else:
-                    landmarks_array = np.random.rand(468, 3).astype(np.float32)
+                landmarks_array = detect_landmarks(img_rgb)
+                if landmarks_array is None:
+                    logging.debug(f"Skipping {img_path}: no face detected after upscaling.")
+                    continue
                     
                 sym_metrics = compute_symmetry(landmarks_array)
                 sym_vector = sym_metrics["symmetry_vector"]
@@ -107,6 +153,10 @@ def preprocess():
                 ds_grp.create_dataset("grade", data=r["grade"])
                 
                 valid_count += 1
+                
+                # Log progress every 100 images
+                if valid_count % 100 == 0:
+                    logging.info(f"Processed {valid_count} valid records...")
                 
             except Exception as e:
                 logging.error(f"Error processing {img_path}: {e}")

@@ -1,3 +1,4 @@
+import os
 import h5py
 import numpy as np
 import torch
@@ -15,12 +16,14 @@ class FacialPalsyDataset(Dataset):
         
         self.file = None
         self.keys = []
-        try:
-            with h5py.File(self.hdf5_path, 'r') as f:
-                if "records" in f:
-                    self.keys = list(f["records"].keys())
-        except Exception:
-            pass
+        if not os.path.exists(self.hdf5_path):
+            raise FileNotFoundError(
+                f"Training data file not found: {self.hdf5_path}\n"
+                f"Run: python preprocess_data.py to generate the training store."
+            )
+        with h5py.File(self.hdf5_path, 'r') as f:
+            if "records" in f:
+                self.keys = list(f["records"].keys())
 
     def __len__(self):
         return len(self.keys)
@@ -37,8 +40,7 @@ class FacialPalsyDataset(Dataset):
         if self.is_train:
             transform_list = [
                 A.RandomBrightnessContrast(p=0.5),
-                A.GaussNoise(p=0.5),
-                A.ImageCompression(quality_range=(75, 100), p=0.5)
+                A.GaussNoise(std_range=(0.01, 0.05), p=0.5),
             ]
             
             # Non-Palsy logic (label 0 usually normal)
@@ -82,5 +84,5 @@ def get_dataloader(batch_size=32, hdf5_path="data/training_store.h5", is_train=T
     
     sampler = WeightedRandomSampler(weights=sample_weights, num_samples=len(dataset), replacement=True)
     
-    dl = DataLoader(dataset, batch_size=batch_size, sampler=sampler, num_workers=4)
+    dl = DataLoader(dataset, batch_size=batch_size, sampler=sampler, num_workers=0)
     return dl

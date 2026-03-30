@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useCallback } from 'react';
 import { useCamera } from '../hooks/useCamera';
-import { AnalysisResponse, Point3D } from '../types/analysis';
+import type { AnalysisResponse } from '../types/analysis';
 
 interface CameraFeedProps {
   onFrameExtracted: (base64: string) => void;
   latestResult: AnalysisResponse | null;
+  framePending: boolean;
 }
 
-export const CameraFeed: React.FC<CameraFeedProps> = ({ onFrameExtracted, latestResult }) => {
+export const CameraFeed: React.FC<CameraFeedProps> = ({ onFrameExtracted, latestResult, framePending }) => {
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
   const extractionCanvasRef = useRef<HTMLCanvasElement>(document.createElement('canvas')); // Offscreen
 
@@ -25,7 +26,7 @@ export const CameraFeed: React.FC<CameraFeedProps> = ({ onFrameExtracted, latest
      }
   }, [onFrameExtracted]);
   
-  const { videoRef, canvasRef, isCameraReady, error } = useCamera(processFrameCb);
+  const { videoRef, canvasRef, error } = useCamera(processFrameCb, framePending);
 
   const drawOverlay = useCallback(() => {
     const canvas = overlayCanvasRef.current;
@@ -63,19 +64,48 @@ export const CameraFeed: React.FC<CameraFeedProps> = ({ onFrameExtracted, latest
         ctx.setLineDash([]);
     }
     
-    // 2. Draw Landmark Points (Gradient Green to Red based on severity pseudo-metric)
-    // Backend gives symmetry vector. We will map magnitude to a color.
-    const symmetry_score = latestResult.metrics?.symmetry_score || 0;
+    // 2. Draw Landmark Points (colored by individual asymmetry contribution)
+    // Map each landmark to its asymmetry value from the 17-dimensional symmetry vector
+    const symmetry_vector = latestResult.metrics?.symmetry_vector || [];
+    
+    // Bilateral pairs and their indices in symmetry_vector (from landmark_analysis.py)
+    const bilateralPairs = [
+      { indices: [105, 334], symIdx: 0 },   // Brow
+      { indices: [107, 336], symIdx: 1 },   // Brow
+      { indices: [65, 295], symIdx: 2 },    // Brow
+      { indices: [55, 285], symIdx: 3 },    // Brow
+      { indices: [159, 386], symIdx: 4 },   // Eyelid
+      { indices: [145, 374], symIdx: 5 },   // Eyelid
+      { indices: [133, 362], symIdx: 6 },   // Eyelid
+      { indices: [98, 327], symIdx: 7 },    // Nasal
+      { indices: [64, 294], symIdx: 8 },    // Nasal
+      { indices: [205, 425], symIdx: 9 },   // Nasolabial
+      { indices: [212, 432], symIdx: 10 },  // Nasolabial
+      { indices: [61, 291], symIdx: 11 },   // Oral
+      { indices: [78, 308], symIdx: 12 },   // Oral
+      { indices: [95, 324], symIdx: 13 },   // Oral
+      { indices: [50, 280], symIdx: 14 },  // Cheek
+      { indices: [123, 352], symIdx: 15 },  // Cheek
+      { indices: [116, 345], symIdx: 16 },  // Extra
+    ];
+    
+    // Build map: landmark index -> asymmetry value
+    const landmarkAsymmetry = new Map<number, number>();
+    bilateralPairs.forEach(({ indices, symIdx }) => {
+      const asym = symmetry_vector[symIdx] || 0;
+      indices.forEach(idx => landmarkAsymmetry.set(idx, asym));
+    });
     
     landmarks.forEach((pt, idx) => {
         const x = pt[0] * canvas.width;
         const y = pt[1] * canvas.height;
         ctx.beginPath();
-        ctx.arc(x, y, 2, 0, 2 * Math.PI);
-        // Pseudo logic: if high asymmetry, shift gradient towards red
-        const red = Math.min(255, symmetry_score * 255 * 5);
-        const green = Math.max(0, 255 - (symmetry_score * 255 * 3));
-        ctx.fillStyle = `rgb(${red}, ${green}, 50)`;
+        ctx.arc(x, y, 2.5, 0, 2 * Math.PI);
+        // Color by individual asymmetry contribution (green=symmetric, red=asymmetric)
+        const asym = landmarkAsymmetry.get(idx) || 0;
+        const red = Math.min(255, asym * 255 * 3);
+        const green = Math.max(50, 255 - (asym * 255 * 2));
+        ctx.fillStyle = `rgb(${Math.round(red)}, ${Math.round(green)}, 50)`;
         ctx.fill();
     });
     

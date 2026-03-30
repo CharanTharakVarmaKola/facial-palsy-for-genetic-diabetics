@@ -14,7 +14,7 @@ export interface MetricData {
 }
 
 export interface AnalysisResponse {
-  status: 'success' | 'no_face_detected' | 'error';
+  status: 'success' | 'no_face_detected' | 'error' | 'rate_limited';
   predicted_grade?: string;
   confidence?: number;
   low_quality_detection?: boolean;
@@ -22,4 +22,11 @@ export interface AnalysisResponse {
   landmarks?: number[][]; // [x, y, z] array from backend
   timestamp?: string;
   error?: string;
+  inference_mode?: 'neural' | 'symmetry';
+  retry_after_ms?: number;
+  movement_asymmetry_ratio?: {
+    oral: number;
+    brow: number;
+    eye: number;
+  };
 }

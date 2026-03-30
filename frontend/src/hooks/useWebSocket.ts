@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { io, Socket } from 'socket.io-client';
-import { AnalysisResponse } from '../types/analysis';
+import type { AnalysisResponse } from '../types/analysis';
 
 const SOCKET_URL = import.meta.env.VITE_WEBSOCKET_URL || 'http://localhost:8000';
 
@@ -8,6 +8,7 @@ export const useWebSocket = () => {
   const socketRef = useRef<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [latestResult, setLatestResult] = useState<AnalysisResponse | null>(null);
+  const framePendingRef = useRef(false);
   
   // History for Recharts
   const [history, setHistory] = useState<{time: string, confidence: number}[]>([]);
@@ -17,14 +18,15 @@ export const useWebSocket = () => {
   const sessionBuffer = useRef<AnalysisResponse[]>([]);
 
   useEffect(() => {
-    socketRef.current = io(SOCKET_URL + '/ws/analyze', {
+    socketRef.current = io(SOCKET_URL, {
       transports: ['websocket'],
     });
 
     socketRef.current.on('connect', () => setIsConnected(true));
     socketRef.current.on('disconnect', () => setIsConnected(false));
     
-    socketRef.current.on('result', (data: AnalysisResponse) => {
+    socketRef.current.on('analysis_result', (data: AnalysisResponse) => {
+      framePendingRef.current = false;
       setLatestResult(data);
       
       if (isRecording) {
@@ -46,8 +48,9 @@ export const useWebSocket = () => {
   }, [isRecording]);
 
   const sendFrame = useCallback((base64Frame: string) => {
-    if (socketRef.current && isConnected) {
-      socketRef.current.emit('frame', base64Frame);
+    if (socketRef.current && isConnected && !framePendingRef.current) {
+      framePendingRef.current = true;
+      socketRef.current.emit('analyze_frame', base64Frame);
     }
   }, [isConnected]);
   
@@ -97,5 +100,5 @@ export const useWebSocket = () => {
       }
   };
 
-  return { isConnected, latestResult, sendFrame, history, isRecording, startRecording, stopRecording };
+  return { isConnected, latestResult, sendFrame, history, isRecording, startRecording, stopRecording, framePending: framePendingRef.current };
 };
