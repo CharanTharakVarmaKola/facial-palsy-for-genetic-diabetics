@@ -16,3 +16,18 @@ As required, the system requires executing the components in order:
 5. `cd .. && docker-compose up --build -d`
 
 Ensure variables inside the root `.env` are configured.
+
+# Clone
+git clone https://github.com/CharanTharakVarmaKola/facial-palsy-for-genetic-diabetics.git
+
+# Setup .env from GitHub Actions (or manually copy your .env)
+cd facial-palsy-for-genetic-diabetics
+
+# Option A: Regenerate training data (recommended)
+python backend/preprocess_data.py
+
+# Option B: Copy your local training_store.h5 manually
+cp /path/to/your/training_store.h5 backend/data/
+
+# Run
+.\start.bat
